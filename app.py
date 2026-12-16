@@ -11,6 +11,27 @@ from memory import (
     remember,
 )
 
+def _format_warning(warning: dict) -> str:
+    labels = ", ".join(f"[{label}]" for label in warning.get("labels", []))
+    line = f"- **{warning.get('fix', 'Fix')}** ({labels})"
+    root_cause = str(warning.get("root_cause") or "").strip()
+    why = str(warning.get("why") or "").strip()
+
+    if warning.get("different_root_cause"):
+        detail = why or "Failed in a past incident."
+        if "different root cause" not in detail.lower():
+            prefix = "Failed for a different root cause"
+            if root_cause:
+                prefix += f": {root_cause}"
+            detail = f"{prefix}. {detail}"
+        line += f" — {detail}"
+    elif why:
+        line += f" — {why}"
+    elif root_cause:
+        line += f" — Failed in a past incident with root cause: {root_cause}"
+    return line
+
+
 st.set_page_config(page_title="Incident Memory Agent", layout="wide")
 st.title("Incident Memory Agent")
 st.caption(
@@ -35,11 +56,12 @@ if st.button("Diagnose", type="primary"):
             "off_error": None,
             "on_answer": None,
             "on_error": None,
+            "on_warnings": [],
             "memories": [],
         }
         with st.spinner("Diagnosing without memory..."):
             try:
-                diagnosis["off_answer"], _ = advise(alert_text, use_memory=False)
+                diagnosis["off_answer"], _, _ = advise(alert_text, use_memory=False)
             except AgentError as exc:
                 diagnosis["off_error"] = str(exc)
             except Exception as exc:
@@ -47,9 +69,11 @@ if st.button("Diagnose", type="primary"):
 
         with st.spinner("Recalling past incidents and diagnosing with memory..."):
             try:
-                diagnosis["on_answer"], diagnosis["memories"] = advise(
-                    alert_text, use_memory=True
-                )
+                (
+                    diagnosis["on_answer"],
+                    diagnosis["memories"],
+                    diagnosis["on_warnings"],
+                ) = advise(alert_text, use_memory=True)
             except MemoryServiceError as exc:
                 diagnosis["on_error"] = str(exc)
             except AgentError as exc:
@@ -77,6 +101,14 @@ if diagnosis:
         if diagnosis.get("on_error"):
             st.error(diagnosis["on_error"])
         else:
+            warnings = diagnosis.get("on_warnings") or []
+            if warnings:
+                box = [
+                    "**Do not repeat these fixes from similar past incidents:**",
+                    "",
+                ]
+                box.extend(_format_warning(w) for w in warnings)
+                st.error("\n".join(box))
             st.markdown(diagnosis.get("on_answer") or "")
         memories = diagnosis.get("memories") or []
         with st.expander(f"Memories used ({len(memories)})"):
