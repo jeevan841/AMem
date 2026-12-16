@@ -6,6 +6,7 @@ from datetime import date, datetime, time, timezone
 
 import streamlit as st
 
+import auth
 from agent import AgentError, advise
 from memory import (
     MemoryServiceError,
@@ -59,14 +60,16 @@ header[data-testid="stHeader"] { background: transparent; }
 .am-by { font-size: .85rem; opacity: .55; white-space: nowrap; }
 
 /* buttons */
-.stButton button { white-space: nowrap; border-radius: 6px; font-weight: 500; }
-.stButton button[kind="primary"], .stButton button[data-testid="stBaseButton-primary"] {
+.stButton button, .stFormSubmitButton button { white-space: nowrap; border-radius: 6px; font-weight: 500; }
+.stButton button[kind="primary"], .stButton button[data-testid="stBaseButton-primary"],
+.stFormSubmitButton button[kind="primaryFormSubmit"], .stFormSubmitButton button[data-testid="stBaseButton-primaryFormSubmit"] {
   background: var(--am-blue); border-color: var(--am-blue); color: #fff;
 }
-.stButton button[kind="primary"]:hover, .stButton button[data-testid="stBaseButton-primary"]:hover {
+.stButton button[kind="primary"]:hover, .stButton button[data-testid="stBaseButton-primary"]:hover,
+.stFormSubmitButton button[kind="primaryFormSubmit"]:hover, .stFormSubmitButton button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
   filter: brightness(.92); border-color: var(--am-blue); color: #fff;
 }
-section[data-testid="stSidebar"] .stButton button { width: 100%; }
+section[data-testid="stSidebar"] .stButton button, .stFormSubmitButton button { width: 100%; }
 
 /* results */
 .am-summary { margin: 1.4rem 0 1rem; opacity: .75; font-size: .95rem; }
@@ -130,7 +133,16 @@ section[data-testid="stSidebar"] .stButton button { width: 100%; }
 }
 .am-empty b { font-weight: 600; }
 
+/* login page */
+.am-auth-pitch { padding-top: 2.4rem; }
+.am-auth-pitch .am-title { font-size: 2.2rem; }
+.am-auth-pitch .am-lede { margin-bottom: 1.8rem; }
+.am-auth-eg { max-width: 46ch; }
+.am-auth-eg-note { font-size: .88rem; opacity: .65; margin-top: .6rem; }
+
 /* sidebar */
+.am-who { font-size: .9rem; opacity: .8; margin-bottom: .5rem; }
+.am-who b { font-weight: 600; }
 .am-side-h { font-size: 1.15rem; font-weight: 700; margin-bottom: .2rem; }
 .am-side-note { font-size: .86rem; opacity: .68; margin-bottom: .8rem; }
 .am-alertbox {
@@ -295,7 +307,87 @@ def run_diagnosis(alert_text: str) -> dict:
     return diagnosis
 
 
+def log_out():
+    for key in ("user", "diagnosis", "learned", "learned_error", "alert_input"):
+        st.session_state.pop(key, None)
+
+
+def render_login():
+    st.markdown(
+        """<style>
+        section[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] { display: none; }
+        </style>""",
+        unsafe_allow_html=True,
+    )
+    pitch, forms = st.columns([1.15, 1], gap="large")
+
+    with pitch:
+        example = [
+            {
+                "fix": "Restarted the pods",
+                "labels": ["M1"],
+                "root_cause": "A retry loop queued requests without a timeout",
+                "different_root_cause": False,
+                "why": "Failed in a past incident: the retry loop kept refilling the queue.",
+            }
+        ]
+        st.markdown(
+            '<div class="am-auth-pitch">'
+            '<h1 class="am-title">Incident Memory Agent</h1>'
+            '<p class="am-lede">Log in to diagnose alerts against your team\'s past incidents, '
+            "and to record what you learn from the next one.</p>"
+            f'<div class="am-auth-eg">{ledger_html(example)}'
+            '<div class="am-auth-eg-note">This is what you see when a fix has already failed '
+            "for a similar alert.</div></div>"
+            '<div class="am-by" style="text-align:left;margin-top:2rem">Built by The Shapers</div>'
+            "</div>",
+            unsafe_allow_html=True,
+        )
+
+    with forms:
+        st.write("")
+        st.write("")
+        tab_in, tab_up = st.tabs(["Log in", "Create account"])
+
+        with tab_in:
+            with st.form("login_form"):
+                email = st.text_input("Email", key="login_email")
+                password = st.text_input("Password", type="password", key="login_password")
+                go = st.form_submit_button("Log in", type="primary")
+            if go:
+                try:
+                    st.session_state["user"] = auth.log_in(email, password)
+                    st.rerun()
+                except auth.AuthError as exc:
+                    st.error(str(exc))
+
+        with tab_up:
+            with st.form("signup_form"):
+                name = st.text_input("Name", key="signup_name")
+                email = st.text_input("Email", key="signup_email")
+                password = st.text_input(
+                    "Password",
+                    type="password",
+                    key="signup_password",
+                    help=f"At least {auth.MIN_PASSWORD} characters.",
+                )
+                confirm = st.text_input("Confirm password", type="password", key="signup_confirm")
+                go = st.form_submit_button("Create account", type="primary")
+            if go:
+                try:
+                    st.session_state["user"] = auth.sign_up(name, email, password, confirm)
+                    st.rerun()
+                except auth.AuthError as exc:
+                    st.error(str(exc))
+
+
 st.markdown(CSS, unsafe_allow_html=True)
+
+if not st.session_state.get("user"):
+    render_login()
+    st.stop()
+
+user = st.session_state["user"]
 
 st.markdown(
     '<div class="am-top"><div>'
@@ -409,6 +501,13 @@ with st.expander("What we've learned (Hindsight reflect)"):
 
 
 with st.sidebar:
+    st.markdown(
+        f'<div class="am-who">Signed in as <b>{esc(user["name"])}</b></div>',
+        unsafe_allow_html=True,
+    )
+    st.button("Log out", on_click=log_out)
+    st.divider()
+
     st.markdown(
         '<div class="am-side-h">Add a post-mortem</div>'
         '<div class="am-side-note">Saved incidents are used the next time you diagnose, '
