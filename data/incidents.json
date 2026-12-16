@@ -1,0 +1,222 @@
+[
+  {
+    "date": "2025-11-04",
+    "service": "payments-api",
+    "alert": "payments-api: p99 latency > 2s and 502 rate 8% on /charge",
+    "root_cause": "A connection leak in the retry helper exhausted the HikariCP pool after deploy 2.4.1",
+    "worked": "Rolled back deploy 2.4.1 to 2.4.0 and patched the leak before redeploying",
+    "failed": [
+      "Restarted the pods",
+      "Increased the database connection pool size"
+    ]
+  },
+  {
+    "date": "2025-11-19",
+    "service": "auth-service",
+    "alert": "auth-service: 401 rate spiked to 35% and login failures rising",
+    "root_cause": "A rotated JWT signing key was only loaded by half the replicas, so tokens signed by one replica failed verification on another",
+    "worked": "Rolled all auth-service replicas at once so every pod loaded the new signing key",
+    "failed": [
+      "Cleared the Redis session cache",
+      "Restarted the pods one at a time"
+    ]
+  },
+  {
+    "date": "2025-12-02",
+    "service": "checkout-web",
+    "alert": "checkout-web: 5xx rate > 5% and 'upstream timed out' in logs",
+    "root_cause": "A downstream payments-api latency spike caused checkout-web worker threads to pile up behind a 60s timeout",
+    "worked": "Added a 2s circuit breaker timeout in checkout-web and enabled graceful degradation to the saved-cart page",
+    "failed": [
+      "Restarted the pods",
+      "Scaled up checkout-web replicas"
+    ]
+  },
+  {
+    "date": "2025-12-15",
+    "service": "notifications-worker",
+    "alert": "notifications-worker: queue depth > 500k and email delay > 30 min",
+    "root_cause": "A malformed campaign batch caused an infinite retry loop that poisoned the SQS queue",
+    "worked": "Moved malformed messages to the dead-letter queue and added maxReceiveCount=3",
+    "failed": [
+      "Scaled up worker replicas",
+      "Purged the entire queue"
+    ]
+  },
+  {
+    "date": "2026-01-08",
+    "service": "search-api",
+    "alert": "search-api: p95 latency 6s and Elasticsearch thread pool rejections",
+    "root_cause": "A reindex job ran during peak traffic and saturated the Elasticsearch search thread pool",
+    "worked": "Paused the reindex job and rescheduled it for the off-peak window",
+    "failed": [
+      "Restarted the pods",
+      "Increased Elasticsearch heap size"
+    ]
+  },
+  {
+    "date": "2026-01-21",
+    "service": "payments-api",
+    "alert": "payments-api: duplicate charges reported by customers",
+    "root_cause": "A retry loop retried non-idempotent charge requests after gateway timeouts",
+    "worked": "Enabled idempotency keys on all charge requests and safely requeued the affected transactions",
+    "failed": [
+      "Rolled back the release",
+      "Restarted the pods"
+    ]
+  },
+  {
+    "date": "2026-02-03",
+    "service": "auth-service",
+    "alert": "auth-service: login latency p99 > 8s and timeouts on /token",
+    "root_cause": "A Redis eviction storm removed hot session keys, forcing constant database lookups",
+    "worked": "Raised Redis maxmemory and switched session keys to a no-eviction policy",
+    "failed": [
+      "Restarted the pods",
+      "Cleared the Redis cache"
+    ]
+  },
+  {
+    "date": "2026-02-14",
+    "service": "orders-db",
+    "alert": "orders-db: CPU at 98% and replication lag > 120s",
+    "root_cause": "An unindexed reporting query scanned the entire orders table",
+    "worked": "Killed the reporting query and added a composite index on (customer_id, created_at)",
+    "failed": [
+      "Restarted the database",
+      "Increased the connection pool size"
+    ]
+  },
+  {
+    "date": "2026-02-27",
+    "service": "kubernetes-prod",
+    "alert": "prod cluster: pods stuck in CrashLoopBackOff after node drain",
+    "root_cause": "A missing imagePullSecret on the new node pool prevented pods from pulling from the private registry",
+    "worked": "Attached the registry imagePullSecret to the default service account and recreated the pods",
+    "failed": [
+      "Rolled back the deployment",
+      "Restarted the kubelet"
+    ]
+  },
+  {
+    "date": "2026-03-10",
+    "service": "checkout-web",
+    "alert": "checkout-web: 502 errors from /api/cart after DNS migration",
+    "root_cause": "The new CoreDNS ConfigMap had a stale upstream forwarder, so internal service names did not resolve",
+    "worked": "Reverted the CoreDNS ConfigMap to the previous upstream and restarted CoreDNS",
+    "failed": [
+      "Restarted the pods",
+      "Scaled up checkout-web replicas"
+    ]
+  },
+  {
+    "date": "2026-03-22",
+    "service": "notifications-worker",
+    "alert": "notifications-worker: SMTP 550 errors and bounce rate 20%",
+    "root_cause": "A vendor allowlist change rejected the notification sender domain",
+    "worked": "Verified the sender domain in the email provider and rotated the SMTP credentials",
+    "failed": [
+      "Retried failed jobs",
+      "Restarted the pods"
+    ]
+  },
+  {
+    "date": "2026-04-05",
+    "service": "search-api",
+    "alert": "search-api: 500 errors on /search with 'no shard available'",
+    "root_cause": "An index template change set number_of_routing_shards too high, leaving newly created indices unassigned",
+    "worked": "Reverted the index template and recreated the affected indices",
+    "failed": [
+      "Restarted the Elasticsearch nodes",
+      "Scaled up search-api replicas"
+    ]
+  },
+  {
+    "date": "2026-04-18",
+    "service": "payments-api",
+    "alert": "payments-api: p99 latency > 2s and 502 rate 6% on /charge",
+    "root_cause": "A slow third-party fraud-check call blocked request threads because its timeout was 30s and the HTTP client used a shared thread pool",
+    "worked": "Isolated fraud-check calls into a separate thread pool with a 1.5s timeout and fallback to manual review",
+    "failed": [
+      "Restarted the pods",
+      "Rolled back deploy 2.4.1"
+    ]
+  },
+  {
+    "date": "2026-05-02",
+    "service": "auth-service",
+    "alert": "auth-service: TLS handshake errors from API gateway",
+    "root_cause": "An expired intermediate certificate was pinned in the service truststore",
+    "worked": "Updated the truststore with the new intermediate certificate and reloaded the service",
+    "failed": [
+      "Restarted the pods",
+      "Cleared the Redis session cache"
+    ]
+  },
+  {
+    "date": "2026-05-16",
+    "service": "orders-db",
+    "alert": "orders-db: deadlocks on order status updates",
+    "root_cause": "Two batch jobs updated the same order rows in opposite lock order",
+    "worked": "Added a consistent ordering by order_id in both batch jobs and shortened their transactions",
+    "failed": [
+      "Restarted the database",
+      "Increased the connection pool size"
+    ]
+  },
+  {
+    "date": "2026-05-29",
+    "service": "checkout-web",
+    "alert": "checkout-web: blank page with 'ChunkLoadError' after frontend release",
+    "root_cause": "The CDN cached an old index.html that referenced removed JavaScript chunks",
+    "worked": "Purged the CDN cache for index.html and added cache-control: no-cache for HTML",
+    "failed": [
+      "Rolled back the frontend deployment",
+      "Restarted the pods"
+    ]
+  },
+  {
+    "date": "2026-06-11",
+    "service": "kubernetes-prod",
+    "alert": "prod cluster: API server 429 errors and kubectl timeouts",
+    "root_cause": "A runaway CronJob created thousands of pods per minute, exhausting the API server's request budget",
+    "worked": "Suspended the CronJob, deleted the extra pods, and added a pod quota",
+    "failed": [
+      "Restarted the kubelet",
+      "Scaled up the control plane"
+    ]
+  },
+  {
+    "date": "2026-06-24",
+    "service": "search-api",
+    "alert": "search-api: stale search results after catalog sync",
+    "root_cause": "The catalog-sync worker stopped consuming the change feed after a schema registry error, leaving the index hours behind",
+    "worked": "Fixed the schema registry compatibility and reset the consumer group offset to the last committed position",
+    "failed": [
+      "Restarted the pods",
+      "Restarted the Elasticsearch nodes"
+    ]
+  },
+  {
+    "date": "2026-07-08",
+    "service": "notifications-worker",
+    "alert": "notifications-worker: push notifications delayed by 45 minutes",
+    "root_cause": "A single noisy tenant incident flood-filled the shared notification partition, starving other tenants",
+    "worked": "Moved incident notifications to a dedicated queue and enabled per-tenant rate limiting",
+    "failed": [
+      "Scaled up worker replicas",
+      "Retried failed jobs"
+    ]
+  },
+  {
+    "date": "2026-07-21",
+    "service": "payments-api",
+    "alert": "payments-api: p99 latency > 3s and 502 rate 10% on /charge during flash sale",
+    "root_cause": "A database connection pool of 20 per replica was exhausted under flash-sale load, and requests queued without a timeout",
+    "worked": "Added pgbouncer in front of the database, set a 2s acquisition timeout, and capped replica concurrency",
+    "failed": [
+      "Restarted the pods",
+      "Increased the connection pool size"
+    ]
+  }
+]
