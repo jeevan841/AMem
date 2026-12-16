@@ -44,6 +44,12 @@ Rules for "do_not_repeat":
   a different root cause and name that root cause.
 - Return an empty "do_not_repeat" list when no past failed fix is relevant."""
 
+PLAIN_SYSTEM = """You are an on-call incident assistant. Reply in plain Markdown text, not JSON.
+Suggest next steps. If past incidents are given, cite them by their labels (for example [M1], [M2]),
+rank fixes that worked first, and explicitly warn against fixes that failed.
+Never invent past incidents. If no past incidents are given, say that no past
+incidents were provided and rely on general incident-response best practice."""
+
 
 class AgentError(Exception):
     """Raised when the LLM cannot produce a diagnosis."""
@@ -163,21 +169,28 @@ def parse_llm_response(content: str, memories: list[str]) -> tuple[str, list[dic
     return advice.strip(), warnings
 
 
-def _ask_llm(alert: str, memories: list[str]) -> str:
+def _response_content(response) -> str:
+    choices = getattr(response, "choices", None) or []
+    if not choices:
+        return ""
+    message = getattr(choices[0], "message", None)
+    return (getattr(message, "content", None) or "").strip()
+
+
+def _ask_llm(alert: str, memories: list[str]) -> tuple[str, bool]:
+    """Return (content, is_json_mode). Falls back to one plain-text call."""
     llm = get_llm()
+    user_message = (
+        f"Past incidents:\n{label_memories(memories)}\n\n"
+        f"Alert:\n{alert}"
+    )
     messages = [
         {"role": "system", "content": SYSTEM},
-        {
-            "role": "user",
-            "content": (
-                f"Past incidents:\n{label_memories(memories)}\n\n"
-                f"Alert:\n{alert}"
-            ),
-        },
+        {"role": "user", "content": user_message},
     ]
 
     last_error = None
-    for attempt in range(2):  # first call plus one retry
+    for attempt in range(2):  # first JSON-mode call plus one retry
         try:
             response = llm.chat.completions.create(
                 model=MODEL,
@@ -185,19 +198,39 @@ def _ask_llm(alert: str, memories: list[str]) -> str:
                 temperature=0.2,
                 response_format={"type": "json_object"},
             )
-            content = ""
-            choices = getattr(response, "choices", None) or []
-            if choices:
-                message = getattr(choices[0], "message", None)
-                content = (getattr(message, "content", None) or "").strip()
+            content = _response_content(response)
             if content:
-                return content
+                return content, True
             last_error = AgentError("The LLM returned an empty response.")
         except Exception as exc:
             last_error = AgentError(f"The LLM request failed: {exc}")
         if attempt == 0:
             time.sleep(1)
-    raise last_error or AgentError("The LLM request failed.")
+
+    # Both JSON-mode attempts failed: try once more as plain text, with no
+    # response_format and a plain-text system prompt.
+    plain_messages = [
+        {"role": "system", "content": PLAIN_SYSTEM},
+        {"role": "user", "content": user_message},
+    ]
+    try:
+        response = llm.chat.completions.create(
+            model=MODEL,
+            messages=plain_messages,
+            temperature=0.2,
+        )
+        content = _response_content(response)
+        if content:
+            return content, False
+        raise AgentError(
+            f"{last_error} Plain-text fallback returned an empty response."
+        )
+    except AgentError:
+        raise
+    except Exception as exc:
+        raise AgentError(
+            f"{last_error} Plain-text fallback failed: {exc}"
+        ) from exc
 
 
 def advise(
@@ -206,11 +239,14 @@ def advise(
     """Return (advice, memories, warnings) for the alert."""
     memories = recall(alert) if use_memory else []
     try:
-        content = _ask_llm(alert, memories)
+        content, is_json_mode = _ask_llm(alert, memories)
     except AgentError as exc:
         exc.memories = memories
         raise
-    advice, warnings = parse_llm_response(content, memories)
+    if is_json_mode:
+        advice, warnings = parse_llm_response(content, memories)
+    else:
+        advice, warnings = content, []
     if not use_memory:
         warnings = []
     return advice, memories, warnings
