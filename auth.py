@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import sqlite3
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -73,7 +74,7 @@ def sign_up(name: str, email: str, password: str, confirm: str) -> dict:
     salt = secrets.token_bytes(16)
     created = datetime.now(timezone.utc).isoformat(timespec="seconds")
     try:
-        with _connect() as conn:
+        with closing(_connect()) as conn, conn:
             conn.execute(
                 "INSERT INTO users (email, name, salt, pw_hash, created_at) VALUES (?, ?, ?, ?, ?)",
                 (email, name, salt, _hash(password, salt), created),
@@ -88,7 +89,7 @@ def sign_up(name: str, email: str, password: str, confirm: str) -> dict:
 def log_in(email: str, password: str) -> dict:
     email = _normalize_email(email)
     try:
-        with _connect() as conn:
+        with closing(_connect()) as conn:
             row = conn.execute(
                 "SELECT name, salt, pw_hash FROM users WHERE email = ?", (email,)
             ).fetchone()
